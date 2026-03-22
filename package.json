@@ -1,0 +1,11 @@
+{
+  "name": "snake-3d-node",
+  "version": "1.0.0",
+  "description": "3D Snake game using Three.js",
+  "scripts": {
+    "start": "npx http-server snake_3d_node -o -c-1"
+  },
+  "devDependencies": {
+    "http-server": "^14.1.1"
+  }
+}

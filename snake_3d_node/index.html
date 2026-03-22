@@ -1,0 +1,555 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>3D Snake</title>
+  <style>
+    * { margin: 0; padding: 0; box-sizing: border-box; }
+    body { overflow: hidden; background: #000; }
+    canvas { display: block; }
+    #hud {
+      position: fixed;
+      top: 0; left: 0; right: 0; bottom: 0;
+      pointer-events: none;
+      font-family: 'Courier New', monospace;
+      color: white;
+    }
+    #hud-left {
+      position: absolute;
+      top: 15px; left: 20px;
+    }
+    #title {
+      font-size: 24px;
+      margin-bottom: 8px;
+    }
+    #head-pos {
+      font-size: 16px;
+      color: #ffff00;
+      margin-bottom: 8px;
+    }
+    #food-pos {
+      font-size: 16px;
+      color: #ff0000;
+      margin-bottom: 8px;
+    }
+    #help {
+      font-size: 14px;
+      color: #00bfff;
+      background: rgba(0,0,0,0.5);
+      padding: 6px 10px;
+      border-radius: 4px;
+      white-space: pre-line;
+      line-height: 1.5;
+    }
+    #hud-right {
+      position: absolute;
+      top: 15px; right: 20px;
+    }
+    #score {
+      font-size: 24px;
+    }
+    #state-msg {
+      position: absolute;
+      top: 50%;
+      left: 50%;
+      transform: translate(-50%, -50%);
+      font-size: 36px;
+      text-align: center;
+    }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div id="hud-left">
+    <div id="title">3D Snake</div>
+    <div id="head-pos"></div>
+    <div id="food-pos"></div>
+    <div id="help"></div>
+    </div>
+    <div id="hud-right">
+      <div id="score">Score: 0</div>
+    </div>
+    <div id="state-msg"></div>
+  </div>
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+      "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+    }
+  }
+  </script>
+  <script type="module">
+    import * as THREE from 'three';
+    import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+    const GRID_HALF = 12;
+    const STEP = 1;
+    const DEFAULT_SPEED = 0.5;
+    const MIN_SPEED = 0.05;
+    const MAX_SPEED = 1.5;
+    const DEFAULT_CAM_DIST = 2.2;
+    const CAM_STEP = 0.08;
+
+    const scene = new THREE.Scene();
+    scene.background = new THREE.Color(0x000000);
+
+    const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 500);
+
+    const renderer = new THREE.WebGLRenderer({ antialias: true });
+    renderer.setSize(window.innerWidth, window.innerHeight);
+    renderer.setPixelRatio(window.devicePixelRatio);
+    document.body.appendChild(renderer.domElement);
+
+    const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+    scene.add(ambientLight);
+
+    const dirLight = new THREE.DirectionalLight(0xffffff, 0.8);
+    dirLight.position.set(GRID_HALF, GRID_HALF * 2, GRID_HALF);
+    scene.add(dirLight);
+
+    function applyCamera(camDist) {
+      camera.position.set(
+        GRID_HALF * 1.3 * camDist,
+        GRID_HALF * 1.1 * camDist,
+        -GRID_HALF * 1.6 * camDist
+      );
+      camera.lookAt(0, 0, 0);
+    }
+    applyCamera(DEFAULT_CAM_DIST);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enablePan = false;
+    controls.enableDamping = true;
+    controls.dampingFactor = 0.1;
+    controls.target.set(0, 0, 0);
+
+
+    function createDash(axis, mid, fixedA, fixedB, segLen, thickness, color) {
+      const geo = new THREE.BoxGeometry(
+        axis === 'x' ? segLen : thickness,
+        axis === 'y' ? segLen : thickness,
+        axis === 'z' ? segLen : thickness
+      );
+      const mat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 130 / 255 });
+      const mesh = new THREE.Mesh(geo, mat);
+      if (axis === 'x') mesh.position.set(mid, fixedA, fixedB);
+      else if (axis === 'y') mesh.position.set(fixedA, mid, fixedB);
+      else mesh.position.set(fixedA, fixedB, mid);
+      return mesh;
+    }
+
+    function addDashedLine(axis, fixedA, fixedB, color, group) {
+      const dashLen = 0.55;
+      const gapLen = 0.35;
+      const thickness = 0.03;
+      const start = -GRID_HALF;
+      const end = GRID_HALF;
+      let t = start;
+      while (t <= end) {
+        const seg = Math.min(dashLen, end - t);
+        const mid = t + seg / 2;
+        const dash = createDash(axis, mid, fixedA, fixedB, seg, thickness, color);
+        group.add(dash);
+        t += dashLen + gapLen;
+      }
+    }
+
+    const gridGroup = new THREE.Group();
+    scene.add(gridGroup);
+
+    const colX = new THREE.Color(1, 0, 0);
+    const colY = new THREE.Color(0, 1, 0);
+    const colZ = new THREE.Color(0, 0, 1);
+
+    const rng = [];
+    for (let i = -GRID_HALF; i <= GRID_HALF; i += 2) rng.push(i);
+
+    // XY plane (z=0)
+    for (const y of rng) addDashedLine('x', y, 0, colX, gridGroup);
+    for (const x of rng) addDashedLine('y', x, 0, colY, gridGroup);
+
+    // XZ plane (y=0)
+    for (const z of rng) addDashedLine('x', 0, z, colX, gridGroup);
+    for (const x of rng) addDashedLine('z', x, 0, colZ, gridGroup);
+
+    // YZ plane (x=0)
+    for (const z of rng) addDashedLine('y', 0, z, colY, gridGroup);
+    for (const y of rng) addDashedLine('z', 0, y, colZ, gridGroup);
+
+    // Wireframe cube boundary (12 edges)
+    const boundsGroup = new THREE.Group();
+    scene.add(boundsGroup);
+
+    const edgeLen = GRID_HALF * 2 + 1;
+    const thick = 0.05;
+    const boundColor = new THREE.Color(200 / 255, 200 / 255, 200 / 255);
+    const boundMat = new THREE.MeshBasicMaterial({ color: boundColor, transparent: true, opacity: 90 / 255 });
+
+    // X-direction edges (4)
+    for (const y of [-GRID_HALF, GRID_HALF]) {
+      for (const z of [-GRID_HALF, GRID_HALF]) {
+        const geo = new THREE.BoxGeometry(edgeLen, thick, thick);
+        const mesh = new THREE.Mesh(geo, boundMat);
+        mesh.position.set(0, y, z);
+        boundsGroup.add(mesh);
+      }
+    }
+
+    // Y-direction edges (4)
+    for (const x of [-GRID_HALF, GRID_HALF]) {
+      for (const z of [-GRID_HALF, GRID_HALF]) {
+        const geo = new THREE.BoxGeometry(thick, edgeLen, thick);
+        const mesh = new THREE.Mesh(geo, boundMat);
+        mesh.position.set(x, 0, z);
+        boundsGroup.add(mesh);
+      }
+    }
+
+    // Z-direction edges (4)
+    for (const x of [-GRID_HALF, GRID_HALF]) {
+      for (const y of [-GRID_HALF, GRID_HALF]) {
+        const geo = new THREE.BoxGeometry(thick, thick, edgeLen);
+        const mesh = new THREE.Mesh(geo, boundMat);
+        mesh.position.set(x, y, 0);
+        boundsGroup.add(mesh);
+      }
+    }
+
+    // RGB origin axes marker
+    const originGroup = new THREE.Group();
+    scene.add(originGroup);
+
+    const axLen = 1.2;
+    const axThick = 0.08;
+
+    // X (red)
+    const xGeo = new THREE.BoxGeometry(axLen, axThick, axThick);
+    const xMat = new THREE.MeshBasicMaterial({ color: 0xff0000 });
+    const xMesh = new THREE.Mesh(xGeo, xMat);
+    xMesh.position.set(axLen / 2, 0, 0);
+    originGroup.add(xMesh);
+
+    // Y (green)
+    const yGeo = new THREE.BoxGeometry(axThick, axLen, axThick);
+    const yMat = new THREE.MeshBasicMaterial({ color: 0x00ff00 });
+    const yMesh = new THREE.Mesh(yGeo, yMat);
+    yMesh.position.set(0, axLen / 2, 0);
+    originGroup.add(yMesh);
+
+    // Z (blue)
+    const zGeo = new THREE.BoxGeometry(axThick, axThick, axLen);
+    const zMat = new THREE.MeshBasicMaterial({ color: 0x0000ff });
+    const zMesh = new THREE.Mesh(zGeo, zMat);
+    zMesh.position.set(0, 0, -axLen / 2);
+    originGroup.add(zMesh);
+
+    // --- Game state ---
+    let snake = [];
+    let dir = { x: 0, y: 1, z: 0 };
+    let pendingDir = null;
+    let food = null;
+    let score = 0;
+    let speed = DEFAULT_SPEED;
+    let camDist = DEFAULT_CAM_DIST;
+    let accumulator = 0;
+    let gameState = 'idle'; // 'idle' | 'running' | 'paused' | 'gameOver'
+
+    const dirLineGroup = new THREE.Group();
+    scene.add(dirLineGroup);
+
+    function updateDirectionLine() {
+      while (dirLineGroup.children.length > 0) {
+        const c = dirLineGroup.children[0];
+        dirLineGroup.remove(c);
+        c.geometry.dispose();
+        c.material.dispose();
+      }
+      if (gameState !== 'running' || snake.length === 0) return;
+
+      const head = snake[0].position;
+      let dist;
+      if (dir.x > 0) dist = GRID_HALF - head.x;
+      else if (dir.x < 0) dist = head.x + GRID_HALF;
+      else if (dir.y > 0) dist = GRID_HALF - head.y;
+      else if (dir.y < 0) dist = head.y + GRID_HALF;
+      else if (dir.z > 0) dist = GRID_HALF - head.z;
+      else if (dir.z < 0) dist = head.z + GRID_HALF;
+      else return;
+
+      if (dist <= 0) return;
+
+      const dashLen = 0.4;
+      const gapLen = 0.3;
+      const thickness = 0.04;
+      const mat = new THREE.MeshBasicMaterial({ color: 0xffff00, transparent: true, opacity: 0.7 });
+      let t = 0.5;
+      while (t < dist) {
+        const seg = Math.min(dashLen, dist - t);
+        const mid = t + seg / 2;
+        const geo = new THREE.BoxGeometry(
+          Math.abs(dir.x) * seg + (1 - Math.abs(dir.x)) * thickness,
+          Math.abs(dir.y) * seg + (1 - Math.abs(dir.y)) * thickness,
+          Math.abs(dir.z) * seg + (1 - Math.abs(dir.z)) * thickness
+        );
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.position.set(
+          head.x + dir.x * mid,
+          head.y + dir.y * mid,
+          head.z + dir.z * mid
+        );
+        dirLineGroup.add(mesh);
+        t += dashLen + gapLen;
+      }
+    }
+
+    function spawnFood() {
+      if (food) scene.remove(food);
+
+      const occupied = new Set(snake.map(s => `${s.position.x},${s.position.y},${s.position.z}`));
+      let fx, fy, fz;
+      do {
+        fx = Math.floor(Math.random() * (GRID_HALF * 2 + 1)) - GRID_HALF;
+        fy = Math.floor(Math.random() * (GRID_HALF * 2 + 1)) - GRID_HALF;
+        fz = Math.floor(Math.random() * (GRID_HALF * 2 + 1)) - GRID_HALF;
+      } while (occupied.has(`${fx},${fy},${fz}`));
+
+      const geo = new THREE.SphereGeometry(0.6, 16, 16);
+      const mat = new THREE.MeshLambertMaterial({ color: 0xff0000 });
+      food = new THREE.Mesh(geo, mat);
+      food.position.set(fx, fy, fz);
+      scene.add(food);
+    }
+
+    function updateUI() {
+      document.getElementById('score').textContent = `Score: ${score}`;
+      if (snake.length > 0) {
+        const h = snake[0].position;
+        document.getElementById('head-pos').textContent = `Head: (${h.x}, ${h.y}, ${-h.z})`;
+      }
+      if (food) {
+        const f = food.position;
+        document.getElementById('food-pos').textContent = `Food: (${f.x}, ${f.y}, ${-f.z})`;
+      }
+      document.getElementById('help').textContent =
+        `R: Start  |  F: Quit\n` +
+        `W/S: Z+/Z-\n` +
+        `Arrow keys: Fwd/Back/Left/Right (Y+/Y-/X-/X+)\n` +
+        `+/-: Speed  (Now: ${speed.toFixed(2)}s/step)\n` +
+        `Z/X: Zoom in/out (Offset: ${(camDist - DEFAULT_CAM_DIST >= 0 ? '+' : '') + (camDist - DEFAULT_CAM_DIST).toFixed(2)})  |  Space: Pause`;
+
+      const stateEl = document.getElementById('state-msg');
+      if (gameState === 'gameOver') {
+        stateEl.textContent = 'GAME OVER (R to restart / F to quit)';
+        stateEl.style.color = 'red';
+      } else if (gameState === 'paused') {
+        stateEl.textContent = 'PAUSED (Space to resume)';
+        stateEl.style.color = 'yellow';
+      } else if (gameState === 'running') {
+        stateEl.textContent = '';
+      } else {
+        stateEl.textContent = 'Press R to start';
+        stateEl.style.color = 'yellow';
+      }
+    }
+
+    function makeSegment(pos, idx) {
+      const geo = new THREE.BoxGeometry(0.95, 0.95, 0.95);
+      const color = idx === 0 ? 0xffff00 : 0xcccccc;
+      const mat = new THREE.MeshLambertMaterial({ color });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos.x, pos.y, pos.z);
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function resetGame() {
+      for (const seg of snake) scene.remove(seg);
+      snake = [];
+      if (food) { scene.remove(food); food = null; }
+
+      score = 0;
+      accumulator = 0;
+      dir = { x: 0, y: 1, z: 0 };
+      pendingDir = null;
+      gameState = 'idle';
+
+      for (let i = 0; i < 3; i++) {
+        snake.push(makeSegment({ x: -i * STEP, y: 0, z: 0 }, i));
+      }
+
+      spawnFood();
+      updateUI();
+    }
+
+    function requestDir(newDir) {
+      if (newDir.x === -dir.x && newDir.y === -dir.y && newDir.z === -dir.z) return;
+      pendingDir = newDir;
+    }
+
+    function inBounds(p) {
+      return (
+        p.x >= -GRID_HALF && p.x <= GRID_HALF &&
+        p.y >= -GRID_HALF && p.y <= GRID_HALF &&
+        p.z >= -GRID_HALF && p.z <= GRID_HALF
+      );
+    }
+
+    function gameStep() {
+      if (pendingDir) {
+        dir = { ...pendingDir };
+        pendingDir = null;
+      }
+
+      const head = snake[0].position;
+      const newHead = {
+        x: head.x + dir.x * STEP,
+        y: head.y + dir.y * STEP,
+        z: head.z + dir.z * STEP
+      };
+
+      // Wall collision
+      if (!inBounds(newHead)) {
+        gameState = 'gameOver';
+        updateUI();
+        return;
+      }
+
+      // Self collision
+      for (const seg of snake) {
+        if (seg.position.x === newHead.x && seg.position.y === newHead.y && seg.position.z === newHead.z) {
+          gameState = 'gameOver';
+          updateUI();
+          return;
+        }
+      }
+
+      const ate = food && newHead.x === food.position.x && newHead.y === food.position.y && newHead.z === food.position.z;
+
+      // Save tail position before moving
+      const tailPrev = {
+        x: snake[snake.length - 1].position.x,
+        y: snake[snake.length - 1].position.y,
+        z: snake[snake.length - 1].position.z
+      };
+
+      // Move body (tail to head)
+      for (let i = snake.length - 1; i > 0; i--) {
+        snake[i].position.copy(snake[i - 1].position);
+      }
+      snake[0].position.set(newHead.x, newHead.y, newHead.z);
+
+      if (ate) {
+        score += 10;
+        const newSeg = makeSegment(tailPrev, snake.length);
+        snake.push(newSeg);
+        spawnFood();
+      }
+      updateUI();
+    }
+
+    document.addEventListener('keydown', (e) => {
+      const key = e.key.toLowerCase();
+
+      // Start / restart
+      if (key === 'r') {
+        if (gameState === 'gameOver') resetGame();
+        gameState = 'running';
+        accumulator = 0;
+        updateUI();
+        return;
+      }
+
+      // Quit
+      if (key === 'f') {
+        window.close();
+        return;
+      }
+
+      // Speed
+      if (key === '+' || key === '=') {
+        speed = Math.max(MIN_SPEED, speed - 0.05);
+        updateUI();
+        return;
+      }
+      if (key === '-' || key === '_') {
+        speed = Math.min(MAX_SPEED, speed + 0.05);
+        updateUI();
+        return;
+      }
+
+      // Pause
+      if (key === ' ') {
+        e.preventDefault();
+        if (gameState === 'running') { gameState = 'paused'; updateUI(); }
+        else if (gameState === 'paused') { gameState = 'running'; updateUI(); }
+        return;
+      }
+
+      // Zoom
+      if (key === 'z') {
+        camDist -= CAM_STEP;
+        applyCamera(camDist);
+        updateUI();
+        return;
+      }
+      if (key === 'x') {
+        camDist += CAM_STEP;
+        applyCamera(camDist);
+        updateUI();
+        return;
+      }
+
+      // Direction
+      if (gameState !== 'running') return;
+      if (key === 'w') requestDir({ x: 0, y: 0, z: -1 });
+      else if (key === 's') requestDir({ x: 0, y: 0, z: 1 });
+      else if (key === 'arrowup') requestDir({ x: 0, y: 1, z: 0 });
+      else if (key === 'arrowdown') requestDir({ x: 0, y: -1, z: 0 });
+      else if (key === 'arrowleft') requestDir({ x: -1, y: 0, z: 0 });
+      else if (key === 'arrowright') requestDir({ x: 1, y: 0, z: 0 });
+    });
+
+    window.addEventListener('resize', () => {
+      camera.aspect = window.innerWidth / window.innerHeight;
+      camera.updateProjectionMatrix();
+      renderer.setSize(window.innerWidth, window.innerHeight);
+    });
+
+    resetGame();
+
+    let lastTime = performance.now();
+
+    function animate() {
+      requestAnimationFrame(animate);
+
+      const now = performance.now();
+      const dt = (now - lastTime) / 1000;
+      lastTime = now;
+
+      // Game step timing
+      if (gameState === 'running') {
+        accumulator += dt;
+        if (accumulator >= speed) {
+          accumulator = 0;
+          gameStep();
+        }
+      }
+
+      // Update camera controls
+      controls.update();
+
+      // Update direction line
+      updateDirectionLine();
+
+      // Ensure origin stays centered
+      camera.lookAt(0, 0, 0);
+
+      renderer.render(scene, camera);
+    }
+
+    animate();
+  </script>
+</body>
+</html>
